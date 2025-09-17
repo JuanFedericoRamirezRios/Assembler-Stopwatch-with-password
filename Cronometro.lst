@@ -1,0 +1,1693 @@
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ;************************************* Cronometro.asm ***********************************
+                      00002 ; Reloj cronometro con el teclado matricial para digitar clave de acceso y tiempo inicial
+                      00003 ; con el PIC16F877A.
+                      00004 
+                      00005 ; TECLADO HEXADECIMAL QUE UTILIZA LA SUBRUTINA Teclado_LeeHex 
+                      00006 ; DE LA LIBRERIA TECLADO.INC:
+                      00007 ;                         RB4  RB5  RB6  RB7
+                      00008 ;                          ^    ^    ^    ^
+                      00009 ;                       |----|----|----|----|
+                      00010 ;       RB0 --> |  1 |  2 |  3 |  F |
+                      00011 ;                       |----|----|----|----|
+                      00012 ;       RB1 --> |  4 |  5 |  6 |  E |
+                      00013 ;                       |----|----|----|----|
+                      00014 ;       RB2 --> |  7 |  8 |  9 |  D |
+                      00015 ;                       |----|----|----|----|
+                      00016 ;       RB3 --> |  A |  0 |  B |  C |
+                      00017 ;                       |----|----|----|----|
+                      00018 
+                      00019 ; TECLADO UTILIZADO (nueva serigrafia):
+                      00020 ;                         RB4  RB5  RB6  RB7
+                      00021 ;                          ^    ^    ^    ^
+                      00022 ;                       |----|----|----|----|
+                      00023 ;       RB0 --> |  1 |  2 |  3 |Nada|
+                      00024 ;                       |----|----|----|----|
+                      00025 ;       RB1 --> |  4 |  5 |  6 |Nada|
+                      00026 ;                       |----|----|----|----|
+                      00027 ;       RB2 --> |  7 |  8 |  9 |Nada|
+                      00028 ;                       |----|----|----|----|
+                      00029 ;       RB3 --> |Rein|  0 | <- |Nada|
+                      00030 ;                       |----|----|----|----|
+                      00031 ; ZONA DE DATOS *************************************************************************
+                      00032 
+                      00033         LIST            P=16F877A
+                      00034         INCLUDE         <P16F877A.INC>
+                      00001         LIST
+                      00002 
+                      00003 ;==========================================================================
+                      00004 ;  MPASM PIC16F877A processor include
+                      00005 ; 
+                      00006 ;  (c) Copyright 1999-2011 Microchip Technology, All rights reserved
+                      00007 ;==========================================================================
+                      00008 
+                      00555         LIST
+2007   3FF1           00035         __CONFIG        _CP_OFF &  _WDT_OFF & _PWRTE_ON & _XT_OSC
+                      00036 
+                      00037         CBLOCK  0x21    
+  00000021            00038         digito1
+  00000022            00039         digito2
+  00000023            00040         digito3
+  00000024            00041         editandoDigitoTiempo
+  00000025            00042         editandoDigitoClave
+  00000026            00043         contadorSegundo
+  00000027            00044         contadorMinuto
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE  2
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000028            00045         teclaPulsada
+  00000029            00046         reinicioValido
+  0000002A            00047         registroDigito3
+                      00048         ENDC
+                      00049 
+                      00050 #DEFINE puntoSegundero1 PORTC, 7
+                      00051 #DEFINE puntoSegundero2 PORTD, 7
+                      00052 #DEFINE clave1                  d'1'
+                      00053 #DEFINE clave2                  d'2'
+                      00054 #DEFINE clave3                  d'3'
+                      00055 #DEFINE clave4                  d'4'
+                      00056 ; ZONA DE CÓDIGOS ********************************************************************
+                      00057 
+0000                  00058         ORG             0
+                      00059 
+0000   28E2           00060         goto    Inicio
+0001                  00061 TablaTeclasNumero
+0001   0782           00062         addwf   PCL, F
+0002   29C1           00063         goto    TeclaNumero
+0003   29C1           00064         goto    TeclaNumero
+0004   29C1           00065         goto    TeclaNumero
+0005   29C1           00066         goto    TeclaNumero
+0006   29C1           00067         goto    TeclaNumero
+0007   29C1           00068         goto    TeclaNumero
+0008   29C1           00069         goto    TeclaNumero
+0009   29C1           00070         goto    TeclaNumero
+000A   29C1           00071         goto    TeclaNumero
+000B   29C1           00072         goto    TeclaNumero
+000C   0008           00073         return
+000D   29F3           00074         goto    TeclaRetroceder
+000E   0008           00075         return
+000F   0008           00076         return
+0010   0008           00077         return
+0011   0008           00078         return
+                      00079         INCLUDE  <TECLADO.INC>
+                      00001 ;**************************** Librería "TECLADO.INC" ***********************************
+                      00002 ;
+                      00003 ;       ===================================================================
+                      00004 ;         Del libro "MICROCONTROLADOR PIC16F84. DESARROLLO DE PROYECTOS"
+                      00005 ;         E. Palacios, F. Remiro y L. López.            www.pic16f84a.com
+                      00006 ;         Editorial Ra-Ma.  www.ra-ma.es
+                      00007 ;       ===================================================================
+                      00008 ;
+                      00009 ; Librería de subrutinas para la gestión de un teclado organizado en una matriz de 4 x 4 y 
+                      00010 ; conectado al Puerto B según la disposición siguiente y explicada en la figura 19-2 del
+                      00011 ; del libro:
+                      00012 ;
+                      00013 ;                         RB4 RB5 RB6 RB7
+                      00014 ;                          ^    ^    ^    ^
+                      00015 ;                       |----|----|----|----|
+                      00016 ;       RB0 --> |  0 |  1 |  2 |  3 |
+                      00017 ;                       |----|----|----|----|
+                      00018 ;       RB1 --> |  4 |  5 |  6 |  7 |
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE  3
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00019 ;                       |----|----|----|----|
+                      00020 ;       RB2 --> |  8 |  9 | 10 | 11 |
+                      00021 ;                       |----|----|----|----|
+                      00022 ;       RB3 --> | 12 | 13 | 14 | 15 |
+                      00023 ;                       |----|----|----|----|
+                      00024 ;
+                      00025 ; Los números que se han dibujado dentro de cada cuadrado son el orden de las teclas
+                      00026 ; que no tienen por qué coincidir con lo serigrafiado sobre ellas. El paso del número de
+                      00027 ; orden de la tecla al valor que hay serigrafiado sobre la misma se hace con una tabla de
+                      00028 ; conversión.
+                      00029 ;
+                      00030 ; ZONA DE DATOS **********************************************************************
+                      00031 ;
+                      00032         CBLOCK
+  0000002B            00033         Tecl_TeclaOrden                                 ; Orden de la tecla a chequear.
+                      00034         ENDC
+                      00035 
+  0000000F            00036 Tecl_UltimaTecla        EQU     d'15'           ; Valor de orden de la última tecla utilizada.
+                      00037 
+                      00038 ; Subrutina "Teclado_LeeHex" ************************************************************
+                      00039 ;
+                      00040 ; Cada tecla tiene asignado un número de orden que es contabilizado en la variable
+                      00041 ; Tecl_TeclaOrden. Para convertir a su valor según el tipo de teclado en concreto se
+                      00042 ; utiliza una tabla de conversión. 
+                      00043 ; A continuación se expone la relación entre el número de orden de la tecla y los
+                      00044 ; valores correspondientes para el teclado hexadecimal más utilizado.
+                      00045 ;
+                      00046 ;           ORDEN DE TECLA:             TECLADO HEX. UTILIZADO:
+                      00047 ;                0   1   2   3                  1  2  3  F
+                      00048 ;                4   5   6   7                  4  5  6  E
+                      00049 ;                8   9  10  11          7  8  9  D
+                      00050 ;               12  13  14  15          A  0  B  C
+                      00051 ;
+                      00052 ; Así, en este ejemplo, la tecla "7" ocupa el orden 8, la tecla "F" ocupa el orden 3 y la
+                      00053 ; tecla "9" el orden 10.
+                      00054 
+                      00055 ; Si cambia el teclado también hay cambiar de tabla de conversión.
+                      00056 ;
+                      00057 ; Entrada:      En (W) el orden de la tecla pulsada.
+                      00058 ; Salida:       En (W) el valor hexadecimal para este teclado concreto.
+                      00059 ;
+0012                  00060 Teclado_LeeHex
+0012   2038           00061         call    Teclado_LeeOrdenTecla   ; Lee el Orden de la tecla pulsada.
+0013   1C03           00062         btfss   STATUS,C                                ; ¿Pulsa alguna tecla?, ¿C=1?
+0014   2817           00063         goto    Tecl_FinLeeHex                  ; No, por tanto sale.
+0015   2018           00064         call    Tecl_ConvierteOrdenEnHex        ; Lo convierte en su valor real mediante tabla.
+0016   1403           00065         bsf             STATUS,C                                ; Vuelve a posicionar el Carry, porque 
+0017                  00066 Tecl_FinLeeHex                                          ; instrucción "addwf PCL,F" lo pone a "0".
+0017   0008           00067         return
+                      00068 ;
+0018                  00069 Tecl_ConvierteOrdenEnHex                        ; Según el teclado utilizado resulta:
+0018   0782           00070         addwf   PCL,F
+0019   3401 3402 3403 00071         DT      1h,2h,3h,0Fh                            ; Primera fila del teclado.
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE  4
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+       340F 
+001D   3404 3405 3406 00072         DT      4h,5h,6h,0Eh                            ; Segunda fila del teclado
+       340E 
+0021   3407 3408 3409 00073         DT      7h,8h,9h,0Dh                            ; Tercera fila del teclado.
+       340D 
+0025   340A 3400 340B 00074         DT      0Ah,0h,0Bh,0Ch                          ; Cuarta fila del teclado.
+       340C 
+0029                  00075 Teclado_FinTablaHex
+                      00076 ;
+                      00077 ; Esta tabla se sitúa al principio de la librería con el propósito de que no supere la
+                      00078 ; posición 0FFh de memoria ROM de programa. De todas formas, en caso que así fuera 
+                      00079 ; visualizaría el siguiente mensaje de error en el proceso de ensamblado:
+                      00080 ;
+                      00081         IF (Teclado_FinTablaHex > 0xFF)
+                      00082                 ERROR   "Atención: La tabla ha superado el tamaño de la página de los"
+                      00083                 MESSG   "primeros 256 bytes de memoria ROM. NO funcionará correctamente."
+                      00084         ENDIF
+                      00085         
+                      00086 ; Subrutina "Teclado_Inicializa" --------------------------------------------------------
+                      00087 ;
+                      00088 ; Esta subrutina configura las líneas del Puerto B según la conexión del teclado realizada
+                      00089 ; y comprueba que no hay pulsada tecla alguna al principio.
+                      00090 
+0029                  00091 Teclado_Inicializa
+0029   1683           00092         bsf             STATUS, RP0                             ; Configura las líneas del puerto:
+002A   1303           00093         bcf             STATUS, RP1
+002B   30F0           00094         movlw   b'11110000'                             ; <RB7:RB4> entradas, <RB3:RB0> salidas
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+002C   0086           00095         movwf   TRISB
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+002D   1381           00096         bcf             OPTION_REG,NOT_RBPU             ; Habilita resistencia de Pull-Up del Puerto B.
+002E   1283           00097         bcf             STATUS,RP0                              ; Acceso al banco 0.
+002F   1303           00098         bcf             STATUS, RP1
+                      00099 ;       call    Teclado_EsperaDejePulsar
+                      00100 ;       return
+                      00101 ;
+                      00102 ; Subrutina "Teclado_EsperaDejePulsar" --------------------------------------------------
+                      00103 ;
+                      00104 ;Permanece en esta subrutina mientras siga pulsada la tecla.
+                      00105 ;
+  000000F0            00106 Teclado_Comprobacion    EQU     b'11110000'
+                      00107 
+0030                  00108 Teclado_EsperaDejePulsar:
+0030   30F0           00109         movlw   Teclado_Comprobacion    ; Pone a cero las cuatro líneas de salida del 
+0031   0086           00110         movwf   PORTB                                   ; Puerto B.
+0032                  00111 Teclado_SigueEsperando
+0032   20B8           00112         call    Retardo_20ms                    ; Espera a que se estabilicen los niveles de tensión.
+0033   0806           00113         movf    PORTB,W                                 ; Lee el Puerto B.
+0034   3CF0           00114         sublw   Teclado_Comprobacion    ; Si es lo mismo que escribió es que ya no pulsa 
+0035   1D03           00115         btfss   STATUS,Z                                ; tecla alguna.
+0036   2832           00116         goto    Teclado_SigueEsperando
+0037   0008           00117         return
+                      00118 ;
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE  5
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00119 ; Subrutina "Teclado_LeeOrdenTecla" -----------------------------------------------------
+                      00120 ;
+                      00121 ; Lee el teclado, obteniendo el orden de la tecla pulsada. 
+                      00122 ;
+                      00123 ; Salida:       En (W) el número de orden de la tecla pulsada. Además Carry se pone a "1" si
+                      00124 ;                       se pulsa una tecla ó a "0" si no se pulsa tecla alguna.
+                      00125 ;
+0038                  00126 Teclado_LeeOrdenTecla:
+0038   01AB           00127         clrf    Tecl_TeclaOrden                 ; Todavía no ha empezado a chequear el teclado.
+0039   30FE           00128         movlw   b'11111110'                             ; Va a chequear primera fila.
+003A                  00129 Tecl_ChequeaFila                                        ; (Ver esquema de conexión).
+003A   0086           00130         movwf   PORTB                                   ; Activa la fila correspondiente.
+003B   20C0           00131         call    Retardo_1ms
+003C                  00132 Tecl_Columna1
+003C   1E06           00133         btfss   PORTB,4                                 ; Chequea la 1ª columna buscando un cero. 
+003D   2851           00134         goto    Tecl_GuardaValor                ; Sí, es cero y por tanto guarda su valor y sale.
+003E   0AAB           00135         incf    Tecl_TeclaOrden,F               ; Va a chequear la siguiente tecla.
+003F                  00136 Tecl_Columna2                                           ; Repite proceso para las siguientes 
+003F   1E86           00137         btfss   PORTB,5                                 ; columnas.
+0040   2851           00138         goto    Tecl_GuardaValor
+0041   0AAB           00139         incf    Tecl_TeclaOrden,F
+0042                  00140 Tecl_Columna3           
+0042   1F06           00141         btfss   PORTB,6
+0043   2851           00142         goto    Tecl_GuardaValor
+0044   0AAB           00143         incf    Tecl_TeclaOrden,F
+0045                  00144 Tecl_Columna4           
+0045   1F86           00145         btfss   PORTB,7
+0046   2851           00146         goto    Tecl_GuardaValor
+0047   0AAB           00147         incf    Tecl_TeclaOrden,F
+                      00148 ;
+                      00149 ; Comprueba si ha chequeado la última tecla, en cuyo caso sale. Para ello testea si
+                      00150 ; el contenido del registro Tecl_TeclaOrden es igual al número de teclas del teclado.
+                      00151 ;
+0048                  00152 Tecl_TerminaColumnas
+0048   300F           00153         movlw   Tecl_UltimaTecla
+0049   022B           00154         subwf   Tecl_TeclaOrden,W               ; (W) = (Tecl_TeclaOrden)-Tecl_UltimaTecla.
+004A   1803           00155         btfsc   STATUS,C                                ; ¿C=0?, ¿(W) negativo?, ¿(Tecl_TeclaOrden)<15?
+004B   284F           00156         goto    Tecl_NoPulsada                  ; No, se ha llegado al final del chequeo.
+004C   1403           00157         bsf             STATUS,C                                ; Sí. Va a chequear la siguiente fila.
+004D   0D06           00158         rlf             PORTB,W                                 ; Apunta a la siguiente fila.
+004E   283A           00159         goto    Tecl_ChequeaFila        
+004F                  00160 Tecl_NoPulsada
+004F   1003           00161         bcf             STATUS,C                                ; Posiciona C=0, indicando que no ha pul
+                            sado
+0050   2853           00162         goto    Tecl_FinTecladoLee              ; tecla alguna y sale.
+0051                  00163 Tecl_GuardaValor
+0051   082B           00164         movf    Tecl_TeclaOrden,W               ; El orden de la tecla pulsada en (W) y sale.
+0052   1403           00165         bsf             STATUS,C                                ; Como hay tecla tecla pulsada, pone C=1
+                            . 
+0053                  00166 Tecl_FinTecladoLee
+0053   0008           00167         return
+                      00168         
+                      00169 ;       ===================================================================
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE  6
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00170 ;         Del libro "MICROCONTROLADOR PIC16F84. DESARROLLO DE PROYECTOS"
+                      00171 ;         E. Palacios, F. Remiro y L. López.            www.pic16f84a.com
+                      00172 ;         Editorial Ra-Ma.  www.ra-ma.es
+                      00173 ;       ===================================================================
+                      00080         INCLUDE  <DISPLAY_7S.INC>               
+                      00001 ;**************************** Librería "DISPLAY_7S.INC **********************************
+                      00002 ;
+                      00003 ;       ===================================================================
+                      00004 ;         Del libro "MICROCONTROLADOR PIC16F84. DESARROLLO DE PROYECTOS"
+                      00005 ;         E. Palacios, F. Remiro y L. López.            wwww.pic16f84a.com
+                      00006 ;         Editorial Ra-Ma.  www.ra-ma.es
+                      00007 ;       ===================================================================
+                      00008 ;
+                      00009 ; Subrutinas para convertir un código ASCII en su valor equivalente en 7 segmentos y así
+                      00010 ; poder activar displays.
+                      00011 ;
+                      00012 ; Si el código ASCII es menor que el signo más '+' o mayor  que la letra zeta 'Z' obtiene
+                      00013 ; el código erróneo b'10000000' para encender sólo el punto decimal del display.
+                      00014 ;
+                      00015 ; Si se trata de un número hay que ejecutar la subrutina "Numero_a_7Segmentos" que convierte
+                      00016 ; un numero (de 0 a 9) en su equivalente en código de 7 segmentos.
+                      00017 ;
+                      00018 ; Entrada: En registro W, el dato en código ASCII a convertir.
+                      00019 ; Salida : En registro W, el código 7 segmentos.
+                      00020 
+                      00021         CBLOCK
+  0000002C            00022         Display7s_Dato                          ; Aquí se reservará el valor del dato de entrada.
+                      00023         ENDC
+                      00024         
+0054                  00025 Numero_a_7Segmentos
+0054   390F           00026         andlw   b'00001111'                     ; Se queda con el nibble bajo.
+0055   3E30           00027         addlw   '0'                                     ; Se pasa a ASCII sumándole el valor ASCII
+                      00028                                                                 ; del "0" y ejecuta "ASCII_7_Segmentos".
+0056                  00029 ASCII_a_7Segmentos
+0056   00AC           00030         movwf   Display7s_Dato          ; Guarda el valor del carácter.
+0057   3C20           00031         sublw   ' '                             ; Comprueba si es " " (espacio).
+0058   1903           00032         btfsc   STATUS,Z                        ; ¿Es distinta de " " (espacio)?, ¿Z=0?
+0059   3400           00033         retlw   00h                                     ; Es " ". Devuelve el código 7-Segmentos del " "
+                            .
+005A   082C           00034         movf    Display7s_Dato,W        ; Recupera el valor del dato de entrada.
+005B   3CD1           00035         sublw   'Ñ'                             ; Comprueba si es "Ñ".
+005C   1903           00036         btfsc   STATUS,Z                        ; ¿Es distinta de "Ñ"?, ¿Z=0?
+005D   3455           00037         retlw   55h                                     ; Es "Ñ". Devuelve el código 7-Segmentos de "Ñ".
+005E   082C           00038         movf    Display7s_Dato,W        ; Recupera el valor del dato de entrada.
+005F   3CBA           00039         sublw   'º'                             ; Comprueba si es "º".
+0060   1903           00040         btfsc   STATUS,Z                        ; ¿Es distinta de "º"?, ¿Z=0?
+0061   3463           00041         retlw   63h                                     ; Es "º". Devuelve el código 7-Segmentos de "º".
+                      00042 ;
+0062   082C           00043         movf    Display7s_Dato,W        ; Comprueba si el código ASCII es mayor que la "Z".
+0063   3C5A           00044         sublw   'Z'                                     ; (W)='Z'-(Display7s_Dato)
+0064   1C03           00045         btfss   STATUS,C                        ; ¿C=1?, ¿(W) positivo?, ¿'Z'>=(Display7s_Dato)?
+0065   3480           00046         retlw   b'10000000'                     ; Si el código ASCII es mayor que 'Z' es un error.
+0066   302B           00047         movlw   '+'                             ; Averigua en qué orden está el carácter leído
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE  7
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0067   022C           00048         subwf   Display7s_Dato,W        ; dentro de la tabla de conversión, respecto del
+0068   1C03           00049         btfss   STATUS,C                        ; primero que es '+'.
+0069   3480           00050         retlw   b'10000000'                     ; Si el código ASCII es menor que '+' es un error.
+                      00051 ;
+006A   0782           00052         addwf   PCL,F                           ; Obtiene el código 7 segmentos.
+006B                  00053 InicioTablaASCII
+006B   3446 3404 3440 00054         DT      46h, 04h, 40h, 80h, 00h, 3Fh, 06h, 5Bh, 4Fh, 66h, 6Dh                   ; Signos y
+       3480 3400 343F 
+       3406 345B 344F 
+       3466 346D 
+0076   347D 3407 347F 00055         DT      7Dh, 07h, 7Fh, 67h, 41h, 88h, 00h, 48h, 00h, 00h, 00h                   ; números.
+       3467 3441 3488 
+       3400 3448 3400 
+       3400 3400 
+0081   3477 347C 3439 00056         DT      77h, 7Ch, 39h, 5Eh, 79h, 71h, 6Fh, 76h, 19h, 1Eh, 7Ah, 38h, 37h ; Letras.
+       345E 3479 3471 
+       346F 3476 3419 
+       341E 347A 3438 
+       3437 
+008E   3454 343F 3473 00057         DT      54h, 3Fh, 73h, 67h, 50h, 6Dh, 78h, 1Ch, 3Eh, 1Dh, 70h, 6Eh, 49h
+       3467 3450 346D 
+       3478 341C 343E 
+       341D 3470 346E 
+       3449 
+009B                  00058 FinTablaASCII
+                      00059 ;
+                      00060 ; Esta es la tabla para la visualización en display de siete segmentos (Ver figura 11-3).
+                      00061 
+                      00062         IF (FinTablaASCII > 0xFF)
+                      00063                 ERROR   "¡CUIDADO!: La tabla ha superado el tamaño de la página de los"
+                      00064                 MESSG   "primeros 256 bytes de memoria ROM. NO funcionará correctamente."
+                      00065         ENDIF
+                      00066 
+                      00067 ;       ===================================================================
+                      00068 ;         Del libro "MICROCONTROLADOR PIC16F84. DESARROLLO DE PROYECTOS"
+                      00069 ;         E. Palacios, F. Remiro y L. López.            www.pic16f84a.com
+                      00070 ;         Editorial Ra-Ma.  www.ra-ma.es
+                      00071 ;       ===================================================================
+                      00081         INCLUDE  <RETARDOS.INC>
+                      00001 ;**************************** Librería "RETARDOS.INC" *********************************
+                      00002 ;
+                      00003 ;       ===================================================================
+                      00004 ;         Del libro "MICROCONTROLADOR PIC16F84. DESARROLLO DE PROYECTOS"
+                      00005 ;         E. Palacios, F. Remiro y L. López.            www.pic16f84a.com
+                      00006 ;         Editorial Ra-Ma.  www.ra-ma.es
+                      00007 ;       ===================================================================
+                      00008 ;
+                      00009 ; Librería con múltiples subrutinas de retardos, desde 4 microsegundos hasta 20 segundos. 
+                      00010 ; Además se pueden implementar otras subrutinas muy fácilmente.
+                      00011 ;
+                      00012 ; Se han calculado para un sistema microcontrolador con un PIC trabajando con un cristal
+                      00013 ; de cuarzo a 4 MHz. Como cada ciclo máquina son 4 ciclos de reloj, resulta que cada
+                      00014 ; ciclo máquina tarda 4 x 1/4MHz = 1 µs.
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE  8
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00015 ;
+                      00016 ; En los comentarios, "cm" significa "ciclos máquina".
+                      00017 ;
+                      00018 ; ZONA DE DATOS *********************************************************************
+                      00019 
+                      00020         CBLOCK
+  0000002D            00021         R_ContA                                         ; Contadores para los retardos.
+  0000002E            00022         R_ContB
+  0000002F            00023         R_ContC
+                      00024         ENDC
+                      00025 ;
+                      00026 ; RETARDOS de 4 hasta 10 microsegundos ---------------------------------------------------
+                      00027 ;
+                      00028 ; A continuación retardos pequeños teniendo en cuenta que para una frecuencia de 4 MHZ,
+                      00029 ; la llamada a subrutina "call" tarda 2 ciclos máquina, el retorno de subrutina
+                      00030 ; "return" toma otros 2 ciclos máquina y cada instrucción "nop" tarda 1 ciclo máquina.
+                      00031 ;
+009B                  00032 Retardo_10micros                                ; La llamada "call" aporta 2 ciclos máquina.
+009B   0000           00033         nop                                                     ; Aporta 1 ciclo máquina.
+009C   0000           00034         nop                                                     ; Aporta 1 ciclo máquina.
+009D   0000           00035         nop                                                     ; Aporta 1 ciclo máquina.
+009E   0000           00036         nop                                                     ; Aporta 1 ciclo máquina.
+009F   0000           00037         nop                                                     ; Aporta 1 ciclo máquina.
+00A0                  00038 Retardo_5micros                                 ; La llamada "call" aporta 2 ciclos máquina.
+00A0   0000           00039         nop                                                     ; Aporta 1 ciclo máquina.
+00A1                  00040 Retardo_4micros                                 ; La llamada "call" aporta 2 ciclos máquina.
+00A1   0008           00041         return                                          ; El salto del retorno aporta 2 ciclos máquina.
+                      00042 ;
+                      00043 ; RETARDOS de 20 hasta 500 microsegundos ------------------------------------------------
+                      00044 ;
+00A2                  00045 Retardo_500micros                               ; La llamada "call" aporta 2 ciclos máquina.
+00A2   0000           00046         nop                                                     ; Aporta 1 ciclo máquina.
+00A3   30A4           00047         movlw   d'164'                          ; Aporta 1 ciclo máquina. Este es el valor de "K".
+00A4   28AE           00048         goto    RetardoMicros           ; Aporta 2 ciclos máquina.
+00A5                  00049 Retardo_200micros                               ; La llamada "call" aporta 2 ciclos máquina.
+00A5   0000           00050         nop                                                     ; Aporta 1 ciclo máquina.
+00A6   3040           00051         movlw   d'64'                           ; Aporta 1 ciclo máquina. Este es el valor de "K".
+00A7   28AE           00052         goto    RetardoMicros           ; Aporta 2 ciclos máquina.
+00A8                  00053 Retardo_100micros                               ; La llamada "call" aporta 2 ciclos máquina.
+00A8   301F           00054         movlw   d'31'                           ; Aporta 1 ciclo máquina. Este es el valor de "K".
+00A9   28AE           00055         goto    RetardoMicros           ; Aporta 2 ciclos máquina.
+00AA                  00056 Retardo_50micros                                ; La llamada "call" aporta 2 ciclos máquina.
+00AA   0000           00057         nop                                                     ; Aporta 1 ciclo máquina.
+00AB   300E           00058         movlw   d'14'                           ; Aporta 1 ciclo máquina. Este es el valor de "K".
+00AC   28AE           00059         goto    RetardoMicros           ; Aporta 2 ciclos máquina.
+00AD                  00060 Retardo_20micros                                ; La llamada "call" aporta 2 ciclos máquina.
+00AD   3005           00061         movlw   d'5'                            ; Aporta 1 ciclo máquina. Este es el valor de "K".
+                      00062 ;
+                      00063 ; El próximo bloque "RetardoMicros" tarda:
+                      00064 ; 1 + (K-1) + 2 + (K-1)x2 + 2 = (2 + 3K) ciclos máquina.
+                      00065 ;
+00AE                  00066 RetardoMicros
+00AE   00AD           00067         movwf   R_ContA                         ; Aporta 1 ciclo máquina.
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE  9
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00AF                  00068 Rmicros_Bucle
+00AF   0BAD           00069         decfsz  R_ContA,F                       ; (K-1)x1 cm (cuando no salta) + 2 cm (al saltar).
+00B0   28AF           00070         goto    Rmicros_Bucle           ; Aporta (K-1)x2 ciclos máquina.
+00B1   0008           00071         return                                          ; El salto del retorno aporta 2 ciclos máquina.
+                      00072 ;
+                      00073 ;En total estas subrutinas tardan:
+                      00074 ; - Retardo_500micros:  2 + 1 + 1 + 2 + (2 + 3K) = 500 cm = 500 µs. (para K=164 y 4 MHz).
+                      00075 ; - Retardo_200micros:  2 + 1 + 1 + 2 + (2 + 3K) = 200 cm = 200 µs. (para K= 64 y 4 MHz).
+                      00076 ; - Retardo_100micros:  2     + 1 + 2 + (2 + 3K) = 100 cm = 100 µs. (para K= 31 y 4 MHz).
+                      00077 ; - Retardo_50micros :  2 + 1 + 1 + 2 + (2 + 3K) =  50 cm =  50 µs. (para K= 14 y 4 MHz).
+                      00078 ; - Retardo_20micros :  2     + 1     + (2 + 3K) =  20 cm =  20 µs. (para K=  5 y 4 MHz).
+                      00079 ;
+                      00080 ; RETARDOS de 1 ms hasta 200 ms. --------------------------------------------------------
+                      00081 ;
+00B2                  00082 Retardo_200ms                                   ; La llamada "call" aporta 2 ciclos máquina.
+00B2   30C8           00083         movlw   d'200'                          ; Aporta 1 ciclo máquina. Este es el valor de "M".
+00B3   28C1           00084         goto    Retardos_ms                     ; Aporta 2 ciclos máquina.
+00B4                  00085 Retardo_100ms                                   ; La llamada "call" aporta 2 ciclos máquina.
+00B4   3064           00086         movlw   d'100'                          ; Aporta 1 ciclo máquina. Este es el valor de "M".
+00B5   28C1           00087         goto    Retardos_ms                     ; Aporta 2 ciclos máquina.
+00B6                  00088 Retardo_50ms                                    ; La llamada "call" aporta 2 ciclos máquina.
+00B6   3032           00089         movlw   d'50'                           ; Aporta 1 ciclo máquina. Este es el valor de "M".
+00B7   28C1           00090         goto    Retardos_ms                     ; Aporta 2 ciclos máquina.
+00B8                  00091 Retardo_20ms                                    ; La llamada "call" aporta 2 ciclos máquina.
+00B8   3014           00092         movlw   d'20'                           ; Aporta 1 ciclo máquina. Este es el valor de "M".
+00B9   28C1           00093         goto    Retardos_ms                     ; Aporta 2 ciclos máquina.
+00BA                  00094 Retardo_10ms                                    ; La llamada "call" aporta 2 ciclos máquina.
+00BA   300A           00095         movlw   d'10'                           ; Aporta 1 ciclo máquina. Este es el valor de "M".
+00BB   28C1           00096         goto    Retardos_ms                     ; Aporta 2 ciclos máquina.
+00BC                  00097 Retardo_5ms                                             ; La llamada "call" aporta 2 ciclos máquina.
+00BC   3005           00098         movlw   d'5'                            ; Aporta 1 ciclo máquina. Este es el valor de "M".
+00BD   28C1           00099         goto    Retardos_ms                     ; Aporta 2 ciclos máquina.
+00BE                  00100 Retardo_2ms                                             ; La llamada "call" aporta 2 ciclos máquina.
+00BE   3002           00101         movlw   d'2'                            ; Aporta 1 ciclo máquina. Este es el valor de "M".
+00BF   28C1           00102         goto    Retardos_ms                     ; Aporta 2 ciclos máquina.
+00C0                  00103 Retardo_1ms                                             ; La llamada "call" aporta 2 ciclos máquina.
+00C0   3001           00104         movlw   d'1'                            ; Aporta 1 ciclo máquina. Este es el valor de "M".
+                      00105 ;
+                      00106 ; El próximo bloque "Retardos_ms" tarda:
+                      00107 ; 1 + M + M + KxM + (K-1)xM + Mx2 + (K-1)Mx2 + (M-1) + 2 + (M-1)x2 + 2 =
+                      00108 ; = (2 + 4M + 4KM) ciclos máquina. Para K=249 y M=1 supone 1002 ciclos máquina
+                      00109 ; que a 4 MHz son 1002 µs = 1 ms.
+                      00110 ;
+00C1                  00111 Retardos_ms
+00C1   00AE           00112         movwf   R_ContB                         ; Aporta 1 ciclo máquina.
+00C2                  00113 R1ms_BucleExterno
+00C2   30F9           00114         movlw   d'249'                          ; Aporta Mx1 ciclos máquina. Este es el valor de "K".
+00C3   00AD           00115         movwf   R_ContA                         ; Aporta Mx1 ciclos máquina.
+00C4                  00116 R1ms_BucleInterno
+00C4   0000           00117         nop                                                     ; Aporta KxMx1 ciclos máquina.
+00C5   0BAD           00118         decfsz  R_ContA,F                       ; (K-1)xMx1 cm (cuando no salta) + Mx2 cm (al saltar).
+00C6   28C4           00119         goto    R1ms_BucleInterno       ; Aporta (K-1)xMx2 ciclos máquina.
+00C7   0BAE           00120         decfsz  R_ContB,F                       ; (M-1)x1 cm (cuando no salta) + 2 cm (al saltar).
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 10
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00C8   28C2           00121         goto    R1ms_BucleExterno       ; Aporta (M-1)x2 ciclos máquina.
+00C9   0008           00122         return                                          ; El salto del retorno aporta 2 ciclos máquina.
+                      00123 ;
+                      00124 ;En total estas subrutinas tardan:
+                      00125 ; - Retardo_200ms:      2 + 1 + 2 + (2 + 4M + 4KM) = 200007 cm = 200 ms. (M=200 y K=249).
+                      00126 ; - Retardo_100ms:      2 + 1 + 2 + (2 + 4M + 4KM) = 100007 cm = 100 ms. (M=100 y K=249).
+                      00127 ; - Retardo_50ms :      2 + 1 + 2 + (2 + 4M + 4KM) =  50007 cm =  50 ms. (M= 50 y K=249).
+                      00128 ; - Retardo_20ms :      2 + 1 + 2 + (2 + 4M + 4KM) =  20007 cm =  20 ms. (M= 20 y K=249).
+                      00129 ; - Retardo_10ms :      2 + 1 + 2 + (2 + 4M + 4KM) =  10007 cm =  10 ms. (M= 10 y K=249).
+                      00130 ; - Retardo_5ms  :      2 + 1 + 2 + (2 + 4M + 4KM) =   5007 cm =   5 ms. (M=  5 y K=249).
+                      00131 ; - Retardo_2ms  :      2 + 1 + 2 + (2 + 4M + 4KM) =   2007 cm =   2 ms. (M=  2 y K=249).
+                      00132 ; - Retardo_1ms  :      2 + 1     + (2 + 4M + 4KM) =   1005 cm =   1 ms. (M=  1 y K=249).
+                      00133 ;
+                      00134 ; RETARDOS de 0.5 hasta 20 segundos ---------------------------------------------------
+                      00135 ;
+00CA                  00136 Retardo_20s                                             ; La llamada "call" aporta 2 ciclos máquina.
+00CA   30C8           00137         movlw   d'200'                          ; Aporta 1 ciclo máquina. Este es el valor de "N".
+00CB   28D5           00138         goto    Retardo_1Decima         ; Aporta 2 ciclos máquina.
+00CC                  00139 Retardo_10s                                             ; La llamada "call" aporta 2 ciclos máquina.
+00CC   3064           00140         movlw   d'100'                          ; Aporta 1 ciclo máquina. Este es el valor de "N".
+00CD   28D5           00141         goto    Retardo_1Decima         ; Aporta 2 ciclos máquina.
+00CE                  00142 Retardo_5s                                              ; La llamada "call" aporta 2 ciclos máquina.
+00CE   3032           00143         movlw   d'50'                           ; Aporta 1 ciclo máquina. Este es el valor de "N".
+00CF   28D5           00144         goto    Retardo_1Decima         ; Aporta 2 ciclos máquina.
+00D0                  00145 Retardo_2s                                              ; La llamada "call" aporta 2 ciclos máquina.
+00D0   3014           00146         movlw   d'20'                           ; Aporta 1 ciclo máquina. Este es el valor de "N".
+00D1   28D5           00147         goto    Retardo_1Decima         ; Aporta 2 ciclos máquina.
+00D2                  00148 Retardo_1s                                              ; La llamada "call" aporta 2 ciclos máquina.
+00D2   300A           00149         movlw   d'10'                           ; Aporta 1 ciclo máquina. Este es el valor de "N".
+00D3   28D5           00150         goto    Retardo_1Decima         ; Aporta 2 ciclos máquina.
+00D4                  00151 Retardo_500ms                                   ; La llamada "call" aporta 2 ciclos máquina.
+00D4   3005           00152         movlw   d'5'                            ; Aporta 1 ciclo máquina. Este es el valor de "N".
+                      00153 ;
+                      00154 ; El próximo bloque "Retardo_1Decima" tarda:
+                      00155 ; 1 + N + N + MxN + MxN + KxMxN + (K-1)xMxN + MxNx2 + (K-1)xMxNx2 +
+                      00156 ;   + (M-1)xN + Nx2 + (M-1)xNx2 + (N-1) + 2 + (N-1)x2 + 2 =
+                      00157 ; = (2 + 4M + 4MN + 4KM) ciclos máquina. Para K=249, M=100 y N=1 supone 100011
+                      00158 ; ciclos máquina que a 4 MHz son 100011 µs = 100 ms = 0,1 s = 1 décima de segundo.
+                      00159 ;
+00D5                  00160 Retardo_1Decima
+00D5   00AF           00161         movwf   R_ContC                         ; Aporta 1 ciclo máquina.
+00D6                  00162 R1Decima_BucleExterno2
+00D6   3064           00163         movlw   d'100'                          ; Aporta Nx1 ciclos máquina. Este es el valor de "M".
+00D7   00AE           00164         movwf   R_ContB                         ; Aporta Nx1 ciclos máquina.
+00D8                  00165 R1Decima_BucleExterno
+00D8   30F9           00166         movlw   d'249'                          ; Aporta MxNx1 ciclos máquina. Este es el valor de "K".
+00D9   00AD           00167         movwf   R_ContA                         ; Aporta MxNx1 ciclos máquina.
+00DA                  00168 R1Decima_BucleInterno          
+00DA   0000           00169         nop                                                     ; Aporta KxMxNx1 ciclos máquina.
+00DB   0BAD           00170         decfsz  R_ContA,F                       ; (K-1)xMxNx1 cm (si no salta) + MxNx2 cm (al saltar).
+00DC   28DA           00171         goto    R1Decima_BucleInterno   ; Aporta (K-1)xMxNx2 ciclos máquina.
+00DD   0BAE           00172         decfsz  R_ContB,F                       ; (M-1)xNx1 cm (cuando no salta) + Nx2 cm (al saltar).
+00DE   28D8           00173         goto    R1Decima_BucleExterno   ; Aporta (M-1)xNx2 ciclos máquina.
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 11
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00DF   0BAF           00174         decfsz  R_ContC,F                       ; (N-1)x1 cm (cuando no salta) + 2 cm (al saltar).
+00E0   28D6           00175         goto    R1Decima_BucleExterno2  ; Aporta (N-1)x2 ciclos máquina.
+00E1   0008           00176         return                                          ; El salto del retorno aporta 2 ciclos máquina.
+                      00177 ;
+                      00178 ;En total estas subrutinas tardan:
+                      00179 ; - Retardo_20s:        2 + 1 + 2 + (2 + 4N + 4MN + 4KMN) = 20000807 cm = 20 s.
+                      00180 ;                       (N=200, M=100 y K=249).
+                      00181 ; - Retardo_10s:        2 + 1 + 2 + (2 + 4N + 4MN + 4KMN) = 10000407 cm = 10 s.
+                      00182 ;                       (N=100, M=100 y K=249).
+                      00183 ; - Retardo_5s:         2 + 1 + 2 + (2 + 4N + 4MN + 4KMN) =  5000207 cm =  5 s.
+                      00184 ;                       (N= 50, M=100 y K=249).
+                      00185 ; - Retardo_2s:         2 + 1 + 2 + (2 + 4N + 4MN + 4KMN) =  2000087 cm =  2 s.
+                      00186 ;                       (N= 20, M=100 y K=249).
+                      00187 ; - Retardo_1s:         2 + 1 + 2 + (2 + 4N + 4MN + 4KMN) =  1000047 cm =  1 s.
+                      00188 ;                       (N= 10, M=100 y K=249).
+                      00189 ; - Retardo_500ms:      2 + 1     + (2 + 4N + 4MN + 4KMN) =   500025 cm = 0,5 s.
+                      00190 ;                       (N=  5, M=100 y K=249).
+                      00191 
+                      00192 ;       ===================================================================
+                      00193 ;         Del libro "MICROCONTROLADOR PIC16F84. DESARROLLO DE PROYECTOS"
+                      00194 ;         E. Palacios, F. Remiro y L. López.            www.pic16f84a.com
+                      00195 ;         Editorial Ra-Ma.  www.ra-ma.es
+                      00196 ;       ===================================================================
+                      00197 
+                      00198 
+                      00199 
+                      00200 
+00E2                  00082 Inicio
+00E2   1683           00083         bsf             STATUS, RP0                             ; Ir al banco 1.
+00E3   1303           00084         bcf             STATUS, RP1
+00E4   3006           00085         movlw   b'00000110'                             ; Puerto A trabajando como digital.
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00E5   009F           00086         movwf   ADCON1
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00E6   0185           00087         clrf    TRISA                                   ; Puerto A como salida.
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00E7   0187           00088         clrf    TRISC                                   ; Puerto C como salida.
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00E8   0188           00089         clrf    TRISD                                   ; Puerto D como salida.
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00E9   0189           00090         clrf    TRISE                                   ; Puerto E como salida.
+00EA   1283           00091         bcf             STATUS, RP0
+00EB   1303           00092         bcf             STATUS, RP1
+00EC   2029           00093         call    Teclado_Inicializa      
+00ED   2139           00094         call    Reinicio
+00EE   214C           00095         call    Digitos_a_displays
+00EF                  00096 Principal
+00EF   215E           00097         call    VerificarClaveReinicio
+00F0   1C29           00098         btfss   reinicioValido, 0               ;ReinicioValido == 1?
+00F1   28EF           00099         goto    Principal                               ;No
+00F2                  00100 Direccion1                                                      ;Si
+00F2   2139           00101         call    Reinicio
+00F3                  00102 Direccion2
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 12
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00F3   2012           00103         call    Teclado_LeeHex                          
+00F4   1C03           00104         btfss   STATUS, C                               ;Alguna tecla fue pulsada?
+00F5   28F3           00105         goto    Direccion2                              ;No
+00F6   00A8           00106         movwf   teclaPulsada                    ;Si
+                      00107 ;
+00F7   300A           00108         movlw   h'A'
+00F8   0228           00109         subwf   teclaPulsada, W
+00F9   1903           00110         btfsc   STATUS, Z                               ;teclaPulsada == A?
+00FA   28FF           00111         goto    Direccion3                              ;Si
+                      00112 ;
+00FB   0828           00113         movf    teclaPulsada, W                 ;No
+00FC   2001           00114         call    TablaTeclasNumero                               
+00FD   2030           00115         call    Teclado_EsperaDejePulsar
+00FE   28F3           00116         goto    Direccion2
+00FF                  00117 Direccion3
+00FF   3006           00118         movlw   d'6'
+0100   0222           00119         subwf   digito2, W
+0101   1C03           00120         btfss   STATUS, C                               ;digito2 >= 6?
+0102   2905           00121         goto    Direccion4                              ;No
+                      00122 ;
+0103   3005           00123         movlw   d'5'                                    ;Si
+0104   00A2           00124         movwf   digito2
+0105                  00125 Direccion4
+0105   214C           00126         call    Digitos_a_displays
+0106                  00127 Direccion5
+                      00128 ;       call    Retardo_1ms                             ;Retardo para completar un segundo
+                      00129 ;       call    Retardo_2ms
+                      00130 ;
+0106   215E           00131         call    VerificarClaveReinicio
+0107   1829           00132         btfsc   reinicioValido, 0               ;reinicioValido == 1?
+0108   28F2           00133         goto    Direccion1                              ;Si
+0109   0AA6           00134         incf    contadorSegundo, F              ;No
+                      00135 ;
+010A   3001           00136         movlw   d'1'                                    ;CORREGIR CON:  movlw   d'250'
+010B   0226           00137         subwf   contadorSegundo, W
+010C   1D03           00138         btfss   STATUS, Z                               ;contadorSegundo == 250?
+010D   2906           00139         goto    Direccion5                              ;No
+                      00140 ;
+010E   01A6           00141         clrf    contadorSegundo                 ;Si
+010F   0AA7           00142         incf    contadorMinuto, F
+0110   1B87           00143         btfsc   puntoSegundero1                 ;puntoSegundero esta en uno?            
+0111   2915           00144         goto    Direccion6                              ;Si
+0112   1787           00145         bsf             puntoSegundero1                 ;No
+0113   1788           00146         bsf             puntoSegundero2
+0114   2917           00147         goto    Direccion7
+0115                  00148 Direccion6
+0115   1387           00149         bcf             puntoSegundero1
+0116   1388           00150         bcf             puntoSegundero2
+0117                  00151 Direccion7
+0117   303C           00152         movlw   d'60'
+0118   0227           00153         subwf   contadorMinuto, W
+0119   1D03           00154         btfss   STATUS, Z                               ;contadorMinuto == 60?
+011A   2906           00155         goto    Direccion5                              ;No
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 13
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00156 ;
+011B   01A7           00157         clrf    contadorMinuto                  ;Si
+                      00158 ;
+011C   3009           00159         movlw   d'9'
+011D   0221           00160         subwf   digito1, W
+011E   1D03           00161         btfss   STATUS, Z                               ;digito1 == 9?
+011F   2929           00162         goto    Direccion8                              ;No
+                      00163 ;
+0120   3005           00164         movlw   d'5'                                    ;Si
+0121   0222           00165         subwf   digito2, W
+0122   1D03           00166         btfss   STATUS, Z                               ;digito2 == 5?
+0123   2929           00167         goto    Direccion8                              ;No
+                      00168 ;
+0124   3009           00169         movlw   d'9'                                    ;Si
+0125   0223           00170         subwf   digito3, W
+0126   1D03           00171         btfss   STATUS, Z                               ;digito3 == 9?
+0127   2929           00172         goto    Direccion8                              ;No
+0128   2906           00173         goto    Direccion5                              ;Si
+0129                  00174 Direccion8
+0129   3009           00175         movlw   d'9'
+012A   0221           00176         subwf   digito1, W
+012B   1D03           00177         btfss   STATUS, Z                               ;digito1 == 9?
+012C   2936           00178         goto    Direccion9                              ;No
+                      00179 ;
+012D   01A1           00180         clrf    digito1                                 ;Si
+012E   0AA2           00181         incf    digito2, F
+                      00182 ;
+012F   3006           00183         movlw   d'6'
+0130   0222           00184         subwf   digito2, W
+0131   1D03           00185         btfss   STATUS, Z                               ;digito2 == 6?
+0132   2937           00186         goto    Direccion10                             ;No
+                      00187 ;
+0133   01A2           00188         clrf    digito2                                 ;Si
+0134   0AA3           00189         incf    digito3, F
+0135   2937           00190         goto    Direccion10
+0136                  00191 Direccion9
+0136   0AA1           00192         incf    digito1, F
+0137                  00193 Direccion10
+0137   214C           00194         call    Digitos_a_displays
+0138   2906           00195         goto    Direccion5
+                      00196 ;
+0139                  00197 Reinicio
+0139   01A1           00198         clrf    digito1
+013A   01A2           00199         clrf    digito2
+013B   01A3           00200         clrf    digito3
+013C   214C           00201         call    Digitos_a_displays
+013D   30FF           00202         movlw   b'11111111'
+013E   0085           00203         movwf   PORTA
+013F   0089           00204         movwf   PORTE
+0140   0088           00205         movwf   PORTD
+0141   1787           00206         bsf             puntoSegundero1
+0142   1788           00207         bsf             puntoSegundero2
+0143   3001           00208         movlw   b'00001'
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 14
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0144   00A4           00209         movwf   editandoDigitoTiempo
+0145   00A5           00210         movwf   editandoDigitoClave
+0146   01A6           00211         clrf    contadorSegundo
+0147   01A7           00212         clrf    contadorMinuto
+0148   01A8           00213         clrf    teclaPulsada
+0149   01A9           00214         clrf    reinicioValido
+014A   2030           00215         call    Teclado_EsperaDejePulsar
+014B   0008           00216         return
+                      00217 ;
+014C                  00218 Digitos_a_displays
+014C   0821           00219         movf    digito1, W
+014D   2054           00220         call    Numero_a_7Segmentos
+014E   3AFF           00221         xorlw   b'11111111'
+014F   0087           00222         movwf   PORTC
+                      00223 ;
+0150   0822           00224         movf    digito2, W
+0151   2054           00225         call    Numero_a_7Segmentos
+0152   3AFF           00226         xorlw   b'11111111'
+0153   0088           00227         movwf   PORTD
+                      00228 ;
+0154   0823           00229         movf    digito3, W
+0155   2054           00230         call    Numero_a_7Segmentos
+0156   3AFF           00231         xorlw   b'11111111'
+0157   00AA           00232         movwf   registroDigito3
+0158   0085           00233         movwf   PORTA
+0159   0E2A           00234         swapf   registroDigito3, W
+015A   0089           00235         movwf   PORTE
+                      00236 ;
+015B   1787           00237         bsf             puntoSegundero1
+015C   1788           00238         bsf             puntoSegundero2
+015D   0008           00239         return
+                      00240 ;
+015E                  00241 VerificarClaveReinicio
+015E   2012           00242         call    Teclado_LeeHex
+015F   1C03           00243         btfss   STATUS, C                               ;Alguna tecla esta pulsada?
+0160   2970           00244         goto    Direccion11                             ;No
+0161   00A8           00245         movwf   teclaPulsada                    ;Si
+0162   1C25           00246         btfss   editandoDigitoClave, 0  ;editandoDigitoClave == 00001?
+0163   2974           00247         goto    Direccion12                             ;No
+                      00248 ;
+0164   300A           00249         movlw   h'A'                                    ;Si
+0165   0228           00250         subwf   teclaPulsada, W
+0166   1903           00251         btfsc   STATUS, Z                               ;teclaPulsada = A?
+0167   2971           00252         goto    Direccion13                             ;Si
+                      00253 ;
+0168   3001           00254         movlw   clave1                                  ;No
+0169   0228           00255         subwf   teclaPulsada, W
+016A   1D03           00256         btfss   STATUS, Z                               ;teclaPulsada = clave1?
+016B   2972           00257         goto    Direccion14                             ;No
+                      00258 ;
+016C   01A9           00259         clrf    reinicioValido                  ;Si
+016D   3002           00260         movlw   b'00010'
+016E   00A5           00261         movwf   editandoDigitoClave
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 15
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+016F   0008           00262         return
+                      00263 ;
+0170                  00264 Direccion11
+0170   0008           00265         return
+                      00266 ;
+0171                  00267 Direccion13
+0171   0008           00268         return
+                      00269 ;
+0172                  00270 Direccion14
+0172   01A9           00271         clrf    reinicioValido
+0173   0008           00272         return
+                      00273 ;
+0174                  00274 Direccion12
+0174   1CA5           00275         btfss   editandoDigitoClave, 1  ;editandoDigitoClave == 00010?
+0175   2987           00276         goto    Direccion15                             ;No
+                      00277 ;
+0176   3001           00278         movlw   clave1
+0177   0228           00279         subwf   teclaPulsada, W
+0178   1903           00280         btfsc   STATUS, Z                               ;teclaPulsada == clave1?
+0179   2982           00281         goto    Direccion16                             ;Si
+                      00282 ;
+017A   3002           00283         movlw   clave2                                  ;No
+017B   0228           00284         subwf   teclaPulsada, W
+017C   1D03           00285         btfss   STATUS, Z                               ;teclaPulsada == clave2?
+017D   2983           00286         goto    Direccion17                             ;No
+                      00287 ;
+017E   01A9           00288         clrf    reinicioValido                  ;Si
+017F   3004           00289         movlw   b'00100'
+0180   00A5           00290         movwf   editandoDigitoClave
+0181   0008           00291         return
+                      00292 ;
+0182                  00293 Direccion16
+0182   0008           00294         return
+                      00295 ;
+0183                  00296 Direccion17
+0183   3001           00297         movlw   b'00001'
+0184   00A5           00298         movwf   editandoDigitoClave
+0185   01A9           00299         clrf    reinicioValido
+0186   0008           00300         return
+                      00301 ;
+0187                  00302 Direccion15
+0187   1D25           00303         btfss   editandoDigitoClave, 2  ;editandoDigitoClave == 00100?
+0188   299A           00304         goto    Direccion18                             ;No
+                      00305 ;
+0189   3002           00306         movlw   clave2                                  ;Si
+018A   0228           00307         subwf   teclaPulsada, W
+018B   1903           00308         btfsc   STATUS, Z                               ;teclaPulsada == clave2?
+018C   2995           00309         goto    Direccion19                             ;Si
+                      00310 ;
+018D   3003           00311         movlw   clave3                                  ;No
+018E   0228           00312         subwf   teclaPulsada, W
+018F   1D03           00313         btfss   STATUS, Z                               ;teclaPulsada == clave3?
+0190   2996           00314         goto    Direccion20                             ;No
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 16
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00315 ;
+0191   01A9           00316         clrf    reinicioValido                  ;Si
+0192   3008           00317         movlw   b'01000'
+0193   00A5           00318         movwf   editandoDigitoClave
+0194   0008           00319         return
+                      00320 ;
+0195                  00321 Direccion19
+0195   0008           00322         return
+                      00323 ;
+0196                  00324 Direccion20
+0196   3001           00325         movlw   b'00001'
+0197   00A5           00326         movwf   editandoDigitoClave
+0198   01A9           00327         clrf    reinicioValido
+0199   0008           00328         return
+                      00329 ;
+019A                  00330 Direccion18
+019A   1DA5           00331         btfss   editandoDigitoClave, 3  ;editandoDigitoClave == 01000?
+019B   29AD           00332         goto    Direccion21                             ;No
+                      00333 ;
+019C   3003           00334         movlw   clave3                                  ;Si
+019D   0228           00335         subwf   teclaPulsada, W
+019E   1903           00336         btfsc   STATUS, Z                               ;teclaPulsada == clave3?
+019F   29A8           00337         goto    Direccion22                             ;Si
+                      00338 ;
+01A0   3004           00339         movlw   clave4                                  ;No
+01A1   0228           00340         subwf   teclaPulsada, W
+01A2   1D03           00341         btfss   STATUS, Z                               ;teclaPulsada == clave4?
+01A3   29A9           00342         goto    Direccion23                             ;No
+                      00343 ;
+01A4   3010           00344         movlw   b'10000'                                ;Si
+01A5   00A5           00345         movwf   editandoDigitoClave
+01A6   01A9           00346         clrf    reinicioValido
+01A7   0008           00347         return
+                      00348 ;
+01A8                  00349 Direccion22
+01A8   0008           00350         return
+                      00351 ;
+01A9                  00352 Direccion23
+01A9   3001           00353         movlw   b'00001'
+01AA   00A5           00354         movwf   editandoDigitoClave
+01AB   01A9           00355         clrf    reinicioValido
+01AC   0008           00356         return
+                      00357 ;
+01AD                  00358 Direccion21
+01AD   1E25           00359         btfss   editandoDigitoClave, 4  ;editandoDigitoClave == 10000?
+01AE   29BB           00360         goto    Direccion24                             ;No
+                      00361 ;
+01AF   3004           00362         movlw   clave4                                  ;Si
+01B0   0228           00363         subwf   teclaPulsada, W
+01B1   1903           00364         btfsc   STATUS, Z                               ;teclaPulsada == clave4?
+01B2   29BC           00365         goto    Direccion25                             ;Si
+                      00366 ;
+01B3   300A           00367         movlw   h'A'                                    ;No
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 17
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01B4   0228           00368         subwf   teclaPulsada, W
+01B5   1D03           00369         btfss   STATUS, Z                               ;teclaPulsada == A?
+01B6   29BD           00370         goto    Direccion26                             ;No
+                      00371 ;
+01B7   3001           00372         movlw   b'00001'                                ;Si
+01B8   00A5           00373         movwf   editandoDigitoClave
+01B9   1429           00374         bsf             reinicioValido, 0
+01BA   0008           00375         return
+                      00376 ;
+01BB                  00377 Direccion24
+01BB   0008           00378         return
+                      00379 ;
+01BC                  00380 Direccion25
+01BC   0008           00381         return
+                      00382 ;
+01BD                  00383 Direccion26
+01BD   3001           00384         movlw   b'00001'
+01BE   00A5           00385         movwf   editandoDigitoClave
+01BF   01A9           00386         clrf    reinicioValido
+01C0   0008           00387         return
+                      00388 ;
+01C1                  00389 TeclaNumero
+01C1   3001           00390         movlw   b'001'
+01C2   0224           00391         subwf   editandoDigitoTiempo, W
+01C3   1903           00392         btfsc   STATUS, Z                               ;editandoDigitoTiempo == 001?   
+01C4   29CE           00393         goto    Direccion27                             ;Si
+                      00394 ;
+01C5   3002           00395         movlw   b'010'                                  ;No
+01C6   0224           00396         subwf   editandoDigitoTiempo, W
+01C7   1903           00397         btfsc   STATUS, Z                               ;editandoDigitoTiempo == 010?
+01C8   29DC           00398         goto    Direccion28                             ;Si
+                      00399 ;       
+01C9   3004           00400         movlw   b'100'                                  ;No
+01CA   0224           00401         subwf   editandoDigitoTiempo, W
+01CB   1903           00402         btfsc   STATUS, Z                               ;editandoDigitoTiempo == 100?
+01CC   29EA           00403         goto    Direccion29                             ;Si
+01CD   0008           00404         return                                                  ;No
+01CE                  00405 Direccion27
+01CE   0828           00406         movf    teclaPulsada, W
+01CF   00A1           00407         movwf   digito1
+                      00408 ;
+01D0   01A2           00409         clrf    digito2
+01D1   01A3           00410         clrf    digito3
+01D2   214C           00411         call    Digitos_a_displays
+                      00412 ;
+01D3   30FF           00413         movlw   b'11111111'
+01D4   0085           00414         movwf   PORTA
+01D5   0089           00415         movwf   PORTE
+                      00416 ;
+01D6   0088           00417         movwf   PORTD
+                      00418 ;
+01D7   1787           00419         bsf             puntoSegundero1
+01D8   1788           00420         bsf             puntoSegundero2
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 18
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00421 ;
+01D9   3002           00422         movlw   b'010'
+01DA   00A4           00423         movwf   editandoDigitoTiempo
+                      00424 ;
+01DB   0008           00425         return
+01DC                  00426 Direccion28
+01DC   0821           00427         movf    digito1, W
+01DD   00A2           00428         movwf   digito2
+                      00429 ;
+01DE   0828           00430         movf    teclaPulsada, W
+01DF   00A1           00431         movwf   digito1
+                      00432 ;
+01E0   01A3           00433         clrf    digito3
+01E1   214C           00434         call    Digitos_a_displays
+                      00435 ;
+01E2   30FF           00436         movlw   b'11111111'
+01E3   0085           00437         movwf   PORTA
+01E4   0089           00438         movwf   PORTE
+                      00439 ;
+01E5   1787           00440         bsf             puntoSegundero1
+01E6   1788           00441         bsf             puntoSegundero2
+                      00442 ;
+01E7   3004           00443         movlw   b'100'
+01E8   00A4           00444         movwf   editandoDigitoTiempo
+                      00445 ;
+01E9   0008           00446         return
+01EA                  00447 Direccion29
+01EA   0822           00448         movf    digito2, W
+01EB   00A3           00449         movwf   digito3
+                      00450 ;
+01EC   0821           00451         movf    digito1, W
+01ED   00A2           00452         movwf   digito2
+                      00453 ;
+01EE   0828           00454         movf    teclaPulsada, W
+01EF   00A1           00455         movwf   digito1
+                      00456 ;
+01F0   214C           00457         call    Digitos_a_displays
+01F1   01A4           00458         clrf    editandoDigitoTiempo
+01F2   0008           00459         return
+                      00460 ;
+01F3                  00461 TeclaRetroceder
+01F3   08A1           00462         movf    digito1, F
+01F4   1D03           00463         btfss   STATUS, Z                               ;digito1 == 0?
+01F5   29FD           00464         goto    EditandoDigitos                 ;No
+                      00465 ;
+01F6   08A2           00466         movf    digito2, F                              ;Si
+01F7   1D03           00467         btfss   STATUS, Z                               ;digito2 == 0?
+01F8   29FD           00468         goto    EditandoDigitos                 ;No
+                      00469 ;
+01F9   08A3           00470         movf    digito3, F                              ;Si
+01FA   1D03           00471         btfss   STATUS, Z                               ;digito3 == 0?
+01FB   29FD           00472         goto    EditandoDigitos                 ;No
+                      00473 ;
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 19
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01FC   0008           00474         return                                                  ;Si
+01FD                  00475 EditandoDigitos
+01FD   3002           00476         movlw   b'010'
+01FE   0224           00477         subwf   editandoDigitoTiempo, W
+01FF   1903           00478         btfsc   STATUS, Z                               ;editandoDigitoTiempo == 010?
+0200   2A0A           00479         goto    Direccion30                             ;Si
+                      00480 ;       
+0201   3004           00481         movlw   b'100'                                  ;No
+0202   0224           00482         subwf   editandoDigitoTiempo, W
+0203   1903           00483         btfsc   STATUS, Z                               ;editandoDigitoTiempo == 100?
+0204   2A17           00484         goto    Direccion31                             ;Si
+                      00485 ;
+0205   3000           00486         movlw   b'000'                                  ;No
+0206   0224           00487         subwf   editandoDigitoTiempo, W
+0207   1903           00488         btfsc   STATUS, Z                               ;editandoDigitoTiempo == 000?
+0208   2A25           00489         goto    Direccion32                             ;Si
+                      00490 ;
+0209   0008           00491         return                                                  ;No
+020A                  00492 Direccion30
+020A   01A1           00493         clrf    digito1
+020B   01A2           00494         clrf    digito2
+020C   01A3           00495         clrf    digito3
+020D   214C           00496         call    Digitos_a_displays
+                      00497 ;
+020E   30FF           00498         movlw   b'11111111'
+020F   0085           00499         movwf   PORTA
+0210   0089           00500         movwf   PORTE
+                      00501 ;
+0211   0088           00502         movwf   PORTD
+                      00503 ;
+0212   1787           00504         bsf             puntoSegundero1
+0213   1788           00505         bsf             puntoSegundero2
+                      00506 ;
+0214   3001           00507         movlw   b'001'
+0215   00A4           00508         movwf   editandoDigitoTiempo
+                      00509 ;
+0216   0008           00510         return
+0217                  00511 Direccion31
+0217   0822           00512         movf    digito2, W
+0218   00A1           00513         movwf   digito1
+                      00514 ;
+0219   01A2           00515         clrf    digito2
+021A   01A3           00516         clrf    digito3
+021B   214C           00517         call    Digitos_a_displays
+                      00518 ;
+021C   30FF           00519         movlw   b'11111111'
+021D   0085           00520         movwf   PORTA
+021E   0089           00521         movwf   PORTE
+                      00522 ;
+021F   0088           00523         movwf   PORTD
+                      00524 ;
+0220   1787           00525         bsf             puntoSegundero1
+0221   1788           00526         bsf             puntoSegundero2
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 20
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00527 ;
+0222   3002           00528         movlw   b'010'
+0223   00A4           00529         movwf   editandoDigitoTiempo
+                      00530 ;
+0224   0008           00531         return
+0225                  00532 Direccion32
+0225   0822           00533         movf    digito2, W
+0226   00A1           00534         movwf   digito1
+                      00535 ;
+0227   0823           00536         movf    digito3, W
+0228   00A2           00537         movwf   digito2
+                      00538 ;
+0229   01A3           00539         clrf    digito3
+022A   214C           00540         call    Digitos_a_displays
+                      00541 ;
+022B   30FF           00542         movlw   b'11111111'
+022C   0085           00543         movwf   PORTA
+022D   0089           00544         movwf   PORTE
+                      00545 ;
+022E   1787           00546         bsf             puntoSegundero1
+022F   1788           00547         bsf             puntoSegundero2
+                      00548 ;
+0230   3004           00549         movlw   b'100'
+0231   00A4           00550         movwf   editandoDigitoTiempo
+                      00551 ;
+0232   0008           00552         return
+                      00553 
+                      00554         END
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 21
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+ACKDT                             00000005
+ACKEN                             00000004
+ACKSTAT                           00000006
+ADCON0                            0000001F
+ADCON1                            0000009F
+ADCS0                             00000006
+ADCS1                             00000007
+ADCS2                             00000006
+ADDEN                             00000003
+ADFM                              00000007
+ADIE                              00000006
+ADIF                              00000006
+ADON                              00000000
+ADRESH                            0000001E
+ADRESL                            0000009E
+ASCII_a_7Segmentos                00000056
+BCLIE                             00000003
+BCLIF                             00000003
+BF                                00000000
+BRGH                              00000002
+C                                 00000000
+C1INV                             00000004
+C1OUT                             00000006
+C2INV                             00000005
+C2OUT                             00000007
+CCP1CON                           00000017
+CCP1IE                            00000002
+CCP1IF                            00000002
+CCP1M0                            00000000
+CCP1M1                            00000001
+CCP1M2                            00000002
+CCP1M3                            00000003
+CCP1X                             00000005
+CCP1Y                             00000004
+CCP2CON                           0000001D
+CCP2IE                            00000000
+CCP2IF                            00000000
+CCP2M0                            00000000
+CCP2M1                            00000001
+CCP2M2                            00000002
+CCP2M3                            00000003
+CCP2X                             00000005
+CCP2Y                             00000004
+CCPR1                             00000015
+CCPR1H                            00000016
+CCPR1L                            00000015
+CCPR2                             0000001B
+CCPR2H                            0000001C
+CCPR2L                            0000001B
+CHS0                              00000003
+CHS1                              00000004
+CHS2                              00000005
+CIS                               00000003
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 22
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+CKE                               00000006
+CKP                               00000004
+CM0                               00000000
+CM1                               00000001
+CM2                               00000002
+CMCON                             0000009C
+CMIE                              00000006
+CMIF                              00000006
+CREN                              00000004
+CSRC                              00000007
+CVR0                              00000000
+CVR1                              00000001
+CVR2                              00000002
+CVR3                              00000003
+CVRCON                            0000009D
+CVREN                             00000007
+CVROE                             00000006
+CVRR                              00000005
+D                                 00000005
+DATA_ADDRESS                      00000005
+DC                                00000001
+D_A                               00000005
+D_NOT_A                           00000005
+Digitos_a_displays                0000014C
+Direccion1                        000000F2
+Direccion10                       00000137
+Direccion11                       00000170
+Direccion12                       00000174
+Direccion13                       00000171
+Direccion14                       00000172
+Direccion15                       00000187
+Direccion16                       00000182
+Direccion17                       00000183
+Direccion18                       0000019A
+Direccion19                       00000195
+Direccion2                        000000F3
+Direccion20                       00000196
+Direccion21                       000001AD
+Direccion22                       000001A8
+Direccion23                       000001A9
+Direccion24                       000001BB
+Direccion25                       000001BC
+Direccion26                       000001BD
+Direccion27                       000001CE
+Direccion28                       000001DC
+Direccion29                       000001EA
+Direccion3                        000000FF
+Direccion30                       0000020A
+Direccion31                       00000217
+Direccion32                       00000225
+Direccion4                        00000105
+Direccion5                        00000106
+Direccion6                        00000115
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 23
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+Direccion7                        00000117
+Direccion8                        00000129
+Direccion9                        00000136
+Display7s_Dato                    0000002C
+EEADR                             0000010D
+EEADRH                            0000010F
+EECON1                            0000018C
+EECON2                            0000018D
+EEDATA                            0000010C
+EEDATH                            0000010E
+EEIE                              00000004
+EEIF                              00000004
+EEPGD                             00000007
+EditandoDigitos                   000001FD
+F                                 00000001
+FERR                              00000002
+FSR                               00000004
+FinTablaASCII                     0000009B
+GCEN                              00000007
+GIE                               00000007
+GO                                00000002
+GO_DONE                           00000002
+GO_NOT_DONE                       00000002
+I2C_DATA                          00000005
+I2C_READ                          00000002
+I2C_START                         00000003
+I2C_STOP                          00000004
+IBF                               00000007
+IBOV                              00000005
+INDF                              00000000
+INTCON                            0000000B
+INTE                              00000004
+INTEDG                            00000006
+INTF                              00000001
+IRP                               00000007
+Inicio                            000000E2
+InicioTablaASCII                  0000006B
+NOT_A                             00000005
+NOT_ADDRESS                       00000005
+NOT_BO                            00000000
+NOT_BOR                           00000000
+NOT_DONE                          00000002
+NOT_PD                            00000003
+NOT_POR                           00000001
+NOT_RBPU                          00000007
+NOT_RC8                           00000006
+NOT_T1SYNC                        00000002
+NOT_TO                            00000004
+NOT_TX8                           00000006
+NOT_W                             00000002
+NOT_WRITE                         00000002
+Numero_a_7Segmentos               00000054
+OBF                               00000006
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 24
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+OERR                              00000001
+OPTION_REG                        00000081
+P                                 00000004
+PCFG0                             00000000
+PCFG1                             00000001
+PCFG2                             00000002
+PCFG3                             00000003
+PCL                               00000002
+PCLATH                            0000000A
+PCON                              0000008E
+PEIE                              00000006
+PEN                               00000002
+PIE1                              0000008C
+PIE2                              0000008D
+PIR1                              0000000C
+PIR2                              0000000D
+PORTA                             00000005
+PORTB                             00000006
+PORTC                             00000007
+PORTD                             00000008
+PORTE                             00000009
+PR2                               00000092
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+PSPIE                             00000007
+PSPIF                             00000007
+PSPMODE                           00000004
+Principal                         000000EF
+R                                 00000002
+R1Decima_BucleExterno             000000D8
+R1Decima_BucleExterno2            000000D6
+R1Decima_BucleInterno             000000DA
+R1ms_BucleExterno                 000000C2
+R1ms_BucleInterno                 000000C4
+RA0                               00000000
+RA1                               00000001
+RA2                               00000002
+RA3                               00000003
+RA4                               00000004
+RA5                               00000005
+RB0                               00000000
+RB1                               00000001
+RB2                               00000002
+RB3                               00000003
+RB4                               00000004
+RB5                               00000005
+RB6                               00000006
+RB7                               00000007
+RBIE                              00000003
+RBIF                              00000000
+RC0                               00000000
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 25
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+RC1                               00000001
+RC2                               00000002
+RC3                               00000003
+RC4                               00000004
+RC5                               00000005
+RC6                               00000006
+RC7                               00000007
+RC8_9                             00000006
+RC9                               00000006
+RCD8                              00000000
+RCEN                              00000003
+RCIE                              00000005
+RCIF                              00000005
+RCREG                             0000001A
+RCSTA                             00000018
+RD                                00000000
+RD0                               00000000
+RD1                               00000001
+RD2                               00000002
+RD3                               00000003
+RD4                               00000004
+RD5                               00000005
+RD6                               00000006
+RD7                               00000007
+RE0                               00000000
+RE1                               00000001
+RE2                               00000002
+READ_WRITE                        00000002
+RP0                               00000005
+RP1                               00000006
+RSEN                              00000001
+RX9                               00000006
+RX9D                              00000000
+R_ContA                           0000002D
+R_ContB                           0000002E
+R_ContC                           0000002F
+R_NOT_W                           00000002
+R_W                               00000002
+Reinicio                          00000139
+RetardoMicros                     000000AE
+Retardo_100micros                 000000A8
+Retardo_100ms                     000000B4
+Retardo_10micros                  0000009B
+Retardo_10ms                      000000BA
+Retardo_10s                       000000CC
+Retardo_1Decima                   000000D5
+Retardo_1ms                       000000C0
+Retardo_1s                        000000D2
+Retardo_200micros                 000000A5
+Retardo_200ms                     000000B2
+Retardo_20micros                  000000AD
+Retardo_20ms                      000000B8
+Retardo_20s                       000000CA
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 26
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+Retardo_2ms                       000000BE
+Retardo_2s                        000000D0
+Retardo_4micros                   000000A1
+Retardo_500micros                 000000A2
+Retardo_500ms                     000000D4
+Retardo_50micros                  000000AA
+Retardo_50ms                      000000B6
+Retardo_5micros                   000000A0
+Retardo_5ms                       000000BC
+Retardo_5s                        000000CE
+Retardos_ms                       000000C1
+Rmicros_Bucle                     000000AF
+S                                 00000003
+SEN                               00000000
+SMP                               00000007
+SPBRG                             00000099
+SPEN                              00000007
+SREN                              00000005
+SSPADD                            00000093
+SSPBUF                            00000013
+SSPCON                            00000014
+SSPCON2                           00000091
+SSPEN                             00000005
+SSPIE                             00000003
+SSPIF                             00000003
+SSPM0                             00000000
+SSPM1                             00000001
+SSPM2                             00000002
+SSPM3                             00000003
+SSPOV                             00000006
+SSPSTAT                           00000094
+STATUS                            00000003
+SYNC                              00000004
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+T1CKPS0                           00000004
+T1CKPS1                           00000005
+T1CON                             00000010
+T1INSYNC                          00000002
+T1OSCEN                           00000003
+T1SYNC                            00000002
+T2CKPS0                           00000000
+T2CKPS1                           00000001
+T2CON                             00000012
+TMR0                              00000001
+TMR0IE                            00000005
+TMR0IF                            00000002
+TMR1CS                            00000001
+TMR1H                             0000000F
+TMR1IE                            00000000
+TMR1IF                            00000000
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 27
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+TMR1L                             0000000E
+TMR1ON                            00000000
+TMR2                              00000011
+TMR2IE                            00000001
+TMR2IF                            00000001
+TMR2ON                            00000002
+TOUTPS0                           00000003
+TOUTPS1                           00000004
+TOUTPS2                           00000005
+TOUTPS3                           00000006
+TRISA                             00000085
+TRISA0                            00000000
+TRISA1                            00000001
+TRISA2                            00000002
+TRISA3                            00000003
+TRISA4                            00000004
+TRISA5                            00000005
+TRISB                             00000086
+TRISB0                            00000000
+TRISB1                            00000001
+TRISB2                            00000002
+TRISB3                            00000003
+TRISB4                            00000004
+TRISB5                            00000005
+TRISB6                            00000006
+TRISB7                            00000007
+TRISC                             00000087
+TRISC0                            00000000
+TRISC1                            00000001
+TRISC2                            00000002
+TRISC3                            00000003
+TRISC4                            00000004
+TRISC5                            00000005
+TRISC6                            00000006
+TRISC7                            00000007
+TRISD                             00000088
+TRISD0                            00000000
+TRISD1                            00000001
+TRISD2                            00000002
+TRISD3                            00000003
+TRISD4                            00000004
+TRISD5                            00000005
+TRISD6                            00000006
+TRISD7                            00000007
+TRISE                             00000089
+TRISE0                            00000000
+TRISE1                            00000001
+TRISE2                            00000002
+TRMT                              00000001
+TX8_9                             00000006
+TX9                               00000006
+TX9D                              00000000
+TXD8                              00000000
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 28
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+TXEN                              00000005
+TXIE                              00000004
+TXIF                              00000004
+TXREG                             00000019
+TXSTA                             00000098
+TablaTeclasNumero                 00000001
+Tecl_ChequeaFila                  0000003A
+Tecl_Columna1                     0000003C
+Tecl_Columna2                     0000003F
+Tecl_Columna3                     00000042
+Tecl_Columna4                     00000045
+Tecl_ConvierteOrdenEnHex          00000018
+Tecl_FinLeeHex                    00000017
+Tecl_FinTecladoLee                00000053
+Tecl_GuardaValor                  00000051
+Tecl_NoPulsada                    0000004F
+Tecl_TeclaOrden                   0000002B
+Tecl_TerminaColumnas              00000048
+Tecl_UltimaTecla                  0000000F
+TeclaNumero                       000001C1
+TeclaRetroceder                   000001F3
+Teclado_Comprobacion              000000F0
+Teclado_EsperaDejePulsar          00000030
+Teclado_FinTablaHex               00000029
+Teclado_Inicializa                00000029
+Teclado_LeeHex                    00000012
+Teclado_LeeOrdenTecla             00000038
+Teclado_SigueEsperando            00000032
+UA                                00000001
+VerificarClaveReinicio            0000015E
+W                                 00000000
+WCOL                              00000007
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+Z                                 00000002
+_BODEN_OFF                        00003FBF
+_BODEN_ON                         00003FFF
+_CONFIG                           00002007
+_CPD_OFF                          00003FFF
+_CPD_ON                           00003EFF
+_CP_ALL                           00001FFF
+_CP_OFF                           00003FFF
+_DEBUG_OFF                        00003FFF
+_DEBUG_ON                         000037FF
+_DEVID1                           00002006
+_HS_OSC                           00003FFE
+_IDLOC0                           00002000
+_IDLOC1                           00002001
+_IDLOC2                           00002002
+_IDLOC3                           00002003
+_LP_OSC                           00003FFC
+_LVP_OFF                          00003F7F
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 29
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_LVP_ON                           00003FFF
+_PWRTE_OFF                        00003FFF
+_PWRTE_ON                         00003FF7
+_RC_OSC                           00003FFF
+_WDT_OFF                          00003FFB
+_WDT_ON                           00003FFF
+_WRT_1FOURTH                      00003BFF
+_WRT_256                          00003DFF
+_WRT_HALF                         000039FF
+_WRT_OFF                          00003FFF
+_XT_OSC                           00003FFD
+__16F877A                         00000001
+clave1                            d'1'
+clave2                            d'2'
+clave3                            d'3'
+clave4                            d'4'
+contadorMinuto                    00000027
+contadorSegundo                   00000026
+digito1                           00000021
+digito2                           00000022
+digito3                           00000023
+editandoDigitoClave               00000025
+editandoDigitoTiempo              00000024
+puntoSegundero1                   PORTC, 7
+puntoSegundero2                   PORTD, 7
+registroDigito3                   0000002A
+reinicioValido                    00000029
+teclaPulsada                      00000028
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+01C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0200 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXX-------------
+2000 : -------X-------- ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   563
+Program Memory Words Free:  7629
+
+
+MPASM  5.41                    CRONOMETRO.ASM   11-16-2011  10:49:56         PAGE 30
+
+
+
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     7 reported,     0 suppressed
+
+
